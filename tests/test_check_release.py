@@ -39,6 +39,7 @@ class RecordedWindows:
                        "coordinate": [1335833.8895192828, 5621521.486192066, 0.0],
                        "sqlite_query": True, "python_sqlite_version": "3.50.3",
                        "gdal_sqlite_version": "3.50.3"}
+        self.tool_output = "GDAL 3.8.4, released 2024/02/08"
         self.calls = []
 
     def exiftool(self, archive, work):
@@ -48,6 +49,10 @@ class RecordedWindows:
     def gdal(self, python_zip, wheel, installed, work):
         self.calls.append("gdal")
         return self.result
+
+    def gdal_tool(self, executable, installed):
+        self.calls.append(executable.name)
+        return self.tool_output
 
 
 class ReleaseTests(unittest.TestCase):
@@ -67,7 +72,9 @@ class ReleaseTests(unittest.TestCase):
                              PREFIX + check.TRIPLET + "/bin/gdal.dll": "fixture",
                              PREFIX + check.TRIPLET + "/bin/sqlite3.dll": "export SQLite",
                              PREFIX + check.TRIPLET + "/share/gdal/gdalvrt.xsd": "fixture",
-                             PREFIX + check.TRIPLET + "/share/proj/proj.db": "fixture"}
+                             PREFIX + check.TRIPLET + "/share/proj/proj.db": "fixture",
+                             **{PREFIX + check.TRIPLET + "/tools/gdal/" + name: "fixture"
+                                for name in check.GDAL_TOOLS}}
         self.write_export()
         self.write_zip(PYTHON, {"python.exe": "fixture", "python312._pth": "python312.zip\n.\n",
                                 "sqlite3.dll": "embedded SQLite"})
@@ -469,6 +476,61 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(self.failed(), {"gdal"})
                 self.probe.result[key] = original
 
+    def test_each_missing_gdal_command_fails_before_execution(self):
+        for name in check.GDAL_TOOLS:
+            with self.subTest(name=name):
+                contents = self.export_files.pop(PREFIX + check.TRIPLET + "/tools/gdal/" + name)
+                self.write_export()
+                self.sums()
+                self.probe.calls.clear()
+                failures = {check_name: message for check_name, passed, message in self.results()
+                            if not passed}
+                self.assertEqual(set(failures), {"gdal"})
+                self.assertIn(name, failures["gdal"])
+                self.assertEqual(self.probe.calls, ["exiftool"])
+                self.export_files[PREFIX + check.TRIPLET + "/tools/gdal/" + name] = contents
+
+    def test_gdal_commands_outside_tools_gdal_fail(self):
+        for name in check.GDAL_TOOLS:
+            self.export_files[PREFIX + check.TRIPLET + "/bin/" + name] = \
+                self.export_files.pop(PREFIX + check.TRIPLET + "/tools/gdal/" + name)
+        self.write_export()
+        self.sums()
+        self.assertEqual(self.failed(), {"gdal"})
+
+    def test_gdal_command_that_is_a_directory_fails_before_execution(self):
+        key = PREFIX + check.TRIPLET + "/tools/gdal/gdalwarp.exe"
+        del self.export_files[key]
+        self.export_files[key + "/"] = ""
+        self.write_export()
+        self.sums()
+        self.probe.calls.clear()
+        failures = {name: message for name, passed, message in self.results() if not passed}
+        self.assertEqual(set(failures), {"gdal"})
+        self.assertIn("gdalwarp.exe", failures["gdal"])
+        self.assertEqual(self.probe.calls, ["exiftool"])
+
+    def test_gdal_command_names_match_without_case(self):
+        key = PREFIX + check.TRIPLET + "/tools/gdal/gdalbuildvrt.exe"
+        self.export_files[key.replace("gdalbuildvrt.exe", "GDALBuildVRT.EXE")] = self.export_files.pop(key)
+        self.write_export()
+        self.sums()
+        self.assertEqual(self.failed(), set())
+        self.assertIn("GDALBuildVRT.EXE", self.probe.calls)
+
+    def test_gdalbuildvrt_mismatched_version(self):
+        for output in ("GDAL 3.9.0, released 2024/05/07", "GDAL 3.8.4dev, released 2024/02/08",
+                       "GDAL 3.8.4", "", "3.8.4"):
+            with self.subTest(output=output):
+                self.probe.tool_output = output
+                failures = {name: message for name, passed, message in self.results() if not passed}
+                self.assertEqual(set(failures), {"gdal"})
+                self.assertIn("gdalbuildvrt.exe version mismatch", failures["gdal"])
+
+    def test_gdalbuildvrt_version_is_probed_after_the_python_probe(self):
+        self.assertEqual(self.failed(), set())
+        self.assertEqual(self.probe.calls, ["exiftool", "gdal", "gdalbuildvrt.exe"])
+
     def assert_wheel_entry_rejected(self, name):
         self.write_zip(WHEEL, {name: "duplicate"})
         self.sums()
@@ -563,6 +625,28 @@ class ReleaseTests(unittest.TestCase):
                          [str(binary), r"D:\Win\System32", r"D:\Win"])
         self.assertNotIn(foreign, seen[0]["PATH"])
         self.assertNotIn("Program Files", seen[0]["PATH"])
+
+    def test_default_gdal_tool_probe_runs_version_with_the_probe_path(self):
+        probe = check.WindowsProbe()
+        seen = []
+
+        def recorded_run(command, *, cwd, env):
+            seen.append((command, cwd, env))
+            return "GDAL 3.8.4, released 2024/02/08"
+
+        installed = Path(r"C:\deps\installed")
+        executable = installed / check.TRIPLET / "tools" / "gdal" / "gdalbuildvrt.exe"
+        hostile = {"PATH": check.os.pathsep.join((r"C:\Users\pilot\Android\emulator\lib64",
+                                                  r"C:\Program Files\Tool")),
+                   "SystemRoot": r"D:\Win"}
+        with patch.dict(check.os.environ, hostile), patch.object(probe, "run", side_effect=recorded_run):
+            self.assertEqual(probe.gdal_tool(executable, installed), "GDAL 3.8.4, released 2024/02/08")
+        self.assertEqual(len(seen), 1)
+        command, cwd, env = seen[0]
+        self.assertEqual(command, [str(executable), "--version"])
+        self.assertEqual(cwd, executable.parent)
+        self.assertEqual(env["PATH"].split(";"),
+                         [str(installed / check.TRIPLET / "bin"), r"D:\Win\System32", r"D:\Win"])
 
     def test_probe_path_names_the_system_folders_without_a_system_root(self):
         self.assertEqual(check.probe_path("bin", {}).split(";"),
