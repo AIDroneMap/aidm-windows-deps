@@ -498,6 +498,18 @@ class ReleaseTests(unittest.TestCase):
         self.sums()
         self.assertEqual(self.failed(), {"gdal"})
 
+    def test_gdal_command_that_is_a_directory_fails_before_execution(self):
+        key = PREFIX + check.TRIPLET + "/tools/gdal/gdalwarp.exe"
+        del self.export_files[key]
+        self.export_files[key + "/"] = ""
+        self.write_export()
+        self.sums()
+        self.probe.calls.clear()
+        failures = {name: message for name, passed, message in self.results() if not passed}
+        self.assertEqual(set(failures), {"gdal"})
+        self.assertIn("gdalwarp.exe", failures["gdal"])
+        self.assertEqual(self.probe.calls, ["exiftool"])
+
     def test_gdal_command_names_match_without_case(self):
         key = PREFIX + check.TRIPLET + "/tools/gdal/gdalbuildvrt.exe"
         self.export_files[key.replace("gdalbuildvrt.exe", "GDALBuildVRT.EXE")] = self.export_files.pop(key)

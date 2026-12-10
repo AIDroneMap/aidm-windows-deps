@@ -345,7 +345,7 @@ class ReleaseCheck:
                              or any(part in ("data", "share") for part in parts[:-1])),
                         f"GDAL wheel must contain bindings only, without DLLs or data: {name}")
         folder = self.installed / TRIPLET / "tools" / "gdal"
-        tools = {path.name.lower(): path for path in folder.iterdir()} if folder.is_dir() else {}
+        tools = {path.name.lower(): path for path in folder.iterdir() if path.is_file()} if folder.is_dir() else {}
         missing = [name for name in GDAL_TOOLS if name not in tools]
         require(not missing, f"Export lacks GDAL commands in tools/gdal: {', '.join(missing)}")
         result = self.probe.gdal(self.python_zip(), wheel, self.installed, work)
