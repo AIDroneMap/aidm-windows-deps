@@ -6,7 +6,7 @@ The first release is being implemented from [spec #1](https://github.com/AIDrone
 
 ## Release assets
 
-- A vcpkg deps export zip, built from a pinned manifest for x86-64-v3 with `/arch:AVX2`, dynamic libraries and release binaries only.
+- A vcpkg deps export zip, built from a pinned manifest for x86-64-v3 with `/arch:AVX2`, dynamic libraries and release binaries only. It includes the GDAL command-line tools under `installed/x64-windows-avx2/tools/gdal/`.
 - A GDAL 3.8.4 Python wheel built against the GDAL in that export, with bindings only. The export supplies the DLLs and data files.
 - The Python embeddable package and ExifTool 64-bit Windows zip, re-hosted unchanged and checked against their publishers' hashes.
 - `vcpkg-list.txt`, `LICENSES.md`, `BUILD-INFO.txt` and `SHA256SUMS`, recording the ports, licences, build versions and asset hashes.
@@ -25,9 +25,9 @@ To check a downloaded release, use Windows 11 x64 with Python 3.12 and the Visua
 python scripts/check-release.py C:\path\to\assets --manifest vcpkg.json
 ```
 
-The command verifies every asset's SHA-256, the export's pinned versions and release payload, the port and licence lists, ExifTool's version, and GDAL's GeoTIFF and PROJ operations in a fresh unpacking of the bundled Python. It checks that Python and GDAL share the export's SQLite and that Python can query a database. It needs no downloads and leaves the assets unchanged. Every verdict must say `PASS`; a failure exits with status 1. The check executes the downloaded Python, ExifTool and GDAL files, so use assets from this project's release.
+The command verifies every asset's SHA-256, the export's pinned versions and release payload, the port and licence lists, ExifTool's version, and GDAL's GeoTIFF and PROJ operations in a fresh unpacking of the bundled Python. It checks that the export holds `gdalbuildvrt.exe`, `gdal_translate.exe`, `gdalwarp.exe`, `gdaldem.exe` and `gdalinfo.exe`, and that `gdalbuildvrt.exe --version` reports GDAL 3.8.4. It checks that Python and GDAL share the export's SQLite and that Python can query a database. It needs no downloads and leaves the assets unchanged. Every verdict must say `PASS`; a failure exits with status 1. The check executes the downloaded Python, ExifTool and GDAL files, so use assets from this project's release.
 
-The check sets the `PATH` of the Python process it starts itself: the export's `bin` folder and the Windows system folders, nothing else. A runtime DLL from another program's folder on your own `PATH` can therefore not be loaded first. Without this, the GDAL probe can end with an access violation, exit code 3221225477 (0xC0000005), when another program's older `MSVCP140.dll` sits on the user's `PATH`.
+The check sets the `PATH` of the Python and `gdalbuildvrt.exe` processes it starts itself: the export's `bin` folder and the Windows system folders, nothing else. A runtime DLL from another program's folder on your own `PATH` can therefore not be loaded first. Without this, the GDAL probe can end with an access violation, exit code 3221225477 (0xC0000005), when another program's older `MSVCP140.dll` sits on the user's `PATH`.
 
 The dependency release contains no Visual C++ runtime files. The engine package copies them from its own build runner's Visual Studio. The manual check uses the runtime installed on the Windows machine.
 

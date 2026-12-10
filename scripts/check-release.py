@@ -30,6 +30,8 @@ import zlib
 TRIPLET = "x64-windows-avx2"
 PYTHON_NAME = re.compile(r"python-\d+\.\d+\.\d+-embed-amd64\.zip", re.I)
 EXIF_NAME = re.compile(r"exiftool-(\d+\.\d+)_64\.zip", re.I)
+# The engine runs these GDAL commands; vcpkg installs them under tools/gdal.
+GDAL_TOOLS = ("gdalbuildvrt.exe", "gdal_translate.exe", "gdalwarp.exe", "gdaldem.exe", "gdalinfo.exe")
 
 
 def require(condition, message):
@@ -204,6 +206,11 @@ class WindowsProbe:
                            str(binary)], cwd=work, env=env)
         return json.loads(output)
 
+    def gdal_tool(self, executable, installed):
+        """Version line of an exported GDAL command, run with the probe PATH."""
+        env = dict(os.environ, PATH=probe_path(installed / TRIPLET / "bin"))
+        return self.run([str(executable), "--version"], cwd=executable.parent, env=env)
+
 
 class ReleaseCheck:
     def __init__(self, assets, manifest, probe=None):
@@ -337,6 +344,10 @@ class ReleaseCheck:
                 require(not (parts[-1].endswith(".dll") or parts[-1] == "proj.db"
                              or any(part in ("data", "share") for part in parts[:-1])),
                         f"GDAL wheel must contain bindings only, without DLLs or data: {name}")
+        folder = self.installed / TRIPLET / "tools" / "gdal"
+        tools = {path.name.lower(): path for path in folder.iterdir()} if folder.is_dir() else {}
+        missing = [name for name in GDAL_TOOLS if name not in tools]
+        require(not missing, f"Export lacks GDAL commands in tools/gdal: {', '.join(missing)}")
         result = self.probe.gdal(self.python_zip(), wheel, self.installed, work)
         require(result["version"] == "3.8.4", f"GDAL version mismatch: {result['version']}")
         require(result["geotiff"] is True, "GDAL has no GeoTIFF driver")
@@ -350,6 +361,10 @@ class ReleaseCheck:
                 and math.isclose(coordinate[0], 1335833.8895192828, abs_tol=0.01)
                 and math.isclose(coordinate[1], 5621521.486192066, abs_tol=0.01),
                 f"PROJ coordinate transform differs: {coordinate}")
+        output = self.probe.gdal_tool(tools["gdalbuildvrt.exe"], self.installed)
+        version = re.match(r"GDAL ([^\s,]+),", output)
+        require(version is not None and version[1] == "3.8.4",
+                f"gdalbuildvrt.exe version mismatch: {output!r}")
 
     def run(self):
         for name in ("hashes_validated", "export_zip", "installed", "ports"):
